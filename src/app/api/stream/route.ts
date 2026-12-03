@@ -13,6 +13,16 @@ export const maxDuration = 60;
 
 type ProxyMethod = "GET" | "HEAD" | "POST";
 
+/**
+ * Batas waktu ini berlaku untuk seluruh siklus fetch (header + body).
+ * Jangan pakai nilai pendek: respons media bisa dialirkan lebih lama dari
+ * 60 detik (segmen besar / jaringan lambat), dan serverless tidak memakai
+ * `maxDuration` di InstaBox.
+ */
+const UPSTREAM_TIMEOUT_MS = 10 * 60 * 1000;
+/** Batas aman untuk membaca body sebagai teks saat mendeteksi playlist. */
+const PLAYLIST_SNIFF_LIMIT = 2 * 1024 * 1024;
+
 const CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
@@ -60,7 +70,7 @@ async function fetchFollowing(
     headers,
     redirect: "manual",
     cache: "no-store",
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
   if (response.status >= 300 && response.status <= 399 && depth < 4) {
@@ -236,26 +246,53 @@ async function proxy(request: NextRequest, method: ProxyMethod): Promise<Respons
     }
   })();
 
-  const isPlaylist = contentType.includes("mpegurl") || path.endsWith(".m3u8");
+  // Banyak server HLS tidak mengirim content-type yang benar atau URL tanpa
+  // ekstensi .m3u8. Deteksi lewat isi body (#EXTM3U) bila respons terlihat
+  // sebagai teks / kecil, bukan hanya dari header atau path.
+  const isPlaylistHint =
+    contentType.includes("mpegurl") ||
+    path.endsWith(".m3u8") ||
+    path.endsWith(".m3u");
 
-  if (isPlaylist) {
+  const lengthHeader = upstream.headers.get("content-length");
+  const parsedLength = lengthHeader ? Number(lengthHeader) : 0;
+  const hasLength = Number.isFinite(parsedLength) && parsedLength > 0;
+  const withinSniffLimit = !hasLength || parsedLength <= PLAYLIST_SNIFF_LIMIT;
+
+  // Jangan baca body DASH/XML sebagai teks: manifest MP4/XML sebaiknya
+  // dialirkan apa adanya agar byte dan header range tetap utuh.
+  const textual =
+    isPlaylistHint ||
+    contentType.startsWith("text/") ||
+    contentType.includes("mpegurl") ||
+    contentType.includes("json");
+
+  const looksBinary =
+    !textual &&
+    (contentType === "" || contentType === "application/octet-stream") &&
+    hasLength &&
+    parsedLength <= PLAYLIST_SNIFF_LIMIT;
+
+  const respondWithPlaylist = (text: string) => {
+    const rewritten = rewritePlaylist(text, finalUrl, {
+      userAgent: token.ua,
+      referrer: token.rf,
+      origin: token.og,
+      extra: token.xh,
+    });
+    return new Response(rewritten, {
+      status: 200,
+      headers: {
+        ...CORS_HEADERS,
+        "content-type": "application/vnd.apple.mpegurl; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  };
+
+  if (textual && withinSniffLimit) {
     const text = await upstream.text();
-    if (text.includes("#EXTM3U")) {
-      const rewritten = rewritePlaylist(text, finalUrl, {
-        userAgent: token.ua,
-        referrer: token.rf,
-        origin: token.og,
-        extra: token.xh,
-      });
-      return new Response(rewritten, {
-        status: 200,
-        headers: {
-          ...CORS_HEADERS,
-          "content-type": "application/vnd.apple.mpegurl; charset=utf-8",
-          "cache-control": "no-store",
-        },
-      });
-    }
+    if (text.includes("#EXTM3U")) return respondWithPlaylist(text);
 
     return new Response(text, {
       status: 200,
@@ -264,6 +301,21 @@ async function proxy(request: NextRequest, method: ProxyMethod): Promise<Respons
         "content-type": contentType || "text/plain; charset=utf-8",
         "cache-control": "no-store",
       },
+    });
+  }
+
+  // Content-type octet-stream bisa saja HLS. Periksa byte awal, tetapi
+  // kembalikan byte asli bila ternyata media—decode/re-encode teks akan
+  // merusak segmen MP4 dan memicu error SourceBuffer (Shaka 3014).
+  if (looksBinary && withinSniffLimit) {
+    const buffer = await upstream.arrayBuffer();
+    const head = new TextDecoder().decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 64)));
+    if (head.replace(/^\uFEFF/, "").trimStart().startsWith("#EXTM3U")) {
+      return respondWithPlaylist(new TextDecoder().decode(buffer));
+    }
+    return new Response(buffer, {
+      status: upstream.status,
+      headers: copyUpstreamHeaders(upstream),
     });
   }
 

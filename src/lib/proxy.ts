@@ -135,15 +135,32 @@ export function isPrivateHost(hostname: string): boolean {
     return true;
   }
 
-  // IPv6 loopback / link-local / unique-local
-  if (host === "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80")) {
-    return true;
+  // IPv6 hanya diterapkan pada literal IPv6 (mengandung ":"). Tanpa penjagaan
+  // ini, hostname biasa seperti "fcdn.example.com" ikut terblokir karena
+  // diawali "fc"/"fd".
+  if (host.includes(":")) {
+    if (host === "::1" || host === "::") return true;
+
+    const mapped = host.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (mapped) {
+      const [a, b] = [Number(mapped[1]), Number(mapped[2])];
+      return isPrivateIpv4(a, b);
+    }
+
+    // fc00::/7 (unique-local) dan fe80::/10 (link-local).
+    if (/^(fc|fd)[0-9a-f]{0,2}:/.test(host)) return true;
+    if (/^fe[89ab][0-9a-f]?:/.test(host)) return true;
+    return false;
   }
 
   const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!ipv4) return false;
 
   const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return isPrivateIpv4(a, b);
+}
+
+function isPrivateIpv4(a: number, b: number): boolean {
   return (
     a === 0 ||
     a === 10 ||

@@ -16,7 +16,9 @@ import {
 } from "./drm";
 import {
   fetchGatewayChannels,
+  fetchGatewayEvents,
   type GatewayChannel,
+  type GatewayEvent,
   type GatewayServer,
 } from "./gateway";
 
@@ -32,6 +34,7 @@ export const PLAYLISTS = [
 ] as const;
 
 const CATEGORY_DEFS: { name: string; groups: string[] }[] = [
+  { name: "Events", groups: ["events"] },
   {
     name: "Nasional",
     groups: [
@@ -76,6 +79,7 @@ for (const def of CATEGORY_DEFS) {
 
 /** Kategori gateway resmi -> nama grup yang dikenali kategori internal. */
 const GATEWAY_GROUPS: Record<string, string> = {
+  events: "Events",
   indonesia: "Indonesia Channels",
   sports: "Sports",
   "premium movie": "Premium Movies",
@@ -273,6 +277,8 @@ function toPublicChannel(channel: InternalChannel): Channel {
 interface LoadedPlaylist {
   status: PlaylistStatus;
   entries: RawEntry[];
+  eventEntries?: RawEntry[];
+  eventStatus?: PlaylistStatus;
 }
 
 async function loadPlaylist(name: string, url: string): Promise<LoadedPlaylist> {
@@ -304,14 +310,25 @@ async function loadPlaylist(name: string, url: string): Promise<LoadedPlaylist> 
   }
 }
 
-function gatewayRawSource(server: GatewayServer): RawSource | null {
+function gatewayRawSource(
+  server: GatewayServer,
+  eventHeaders: Record<string, string> = {},
+): RawSource | null {
   const url = (server.streamUrl ?? "").trim();
   if (!/^https?:\/\//i.test(url)) return null;
 
-  const headerMap = parseHeaderSpec(
-    server.licenseHeaderKey,
-    server.licenseHeaderValue,
-  );
+  // Header event (tingkat acara) digabung dengan header server; header server
+  // menang bila nama sama.
+  const headerMap = {
+    ...eventHeaders,
+    ...parseHeaderSpec(server.licenseHeaderKey, server.licenseHeaderValue),
+    ...Object.fromEntries(
+      Object.entries(server.headers ?? {}).map(([name, value]) => [
+        name.toLowerCase().trim(),
+        String(value ?? "").trim(),
+      ]),
+    ),
+  };
   const upstream = splitUpstreamHeaders(headerMap);
   const drmType = normalizeDrmType(server.drmType);
   const keyId = (server.drmKeyId ?? "").trim();
@@ -344,7 +361,7 @@ function toGatewayEntry(channel: GatewayChannel): RawEntry | null {
   if (!name || channel.isHidden) return null;
 
   const sources = (channel.servers ?? [])
-    .map(gatewayRawSource)
+    .map((server) => gatewayRawSource(server))
     .filter((source): source is RawSource => Boolean(source));
 
   if (sources.length === 0) return null;
@@ -358,10 +375,54 @@ function toGatewayEntry(channel: GatewayChannel): RawEntry | null {
   };
 }
 
+/**
+ * Hanya event yang sedang LIVE yang dijadikan channel. Event yang belum mulai
+ * memakai video standby (MP4) di gateway dan tidak bisa diputar oleh player
+ * HLS/DASH, sedangkan event yang sudah selesai tidak ada gunanya.
+ */
+function toGatewayEventEntry(event: GatewayEvent): RawEntry | null {
+  if (!event.isLive || event.isHidden) return null;
+
+  const base = (event.channelName ?? "").trim();
+  if (!base) return null;
+
+  const subtitle = (event.subtitle ?? "").trim();
+  const name = subtitle ? `${base}: ${subtitle}` : base;
+
+  const eventHeaders: Record<string, string> = {};
+  for (const [rawName, rawValue] of Object.entries(event.headers ?? {})) {
+    const headerName = rawName.toLowerCase().trim();
+    const headerValue = String(rawValue ?? "").trim();
+    if (headerName && headerValue) eventHeaders[headerName] = headerValue;
+  }
+
+  const sources = (event.servers ?? [])
+    .map((server) => gatewayRawSource(server, eventHeaders))
+    .filter((source): source is RawSource => Boolean(source));
+
+  if (sources.length === 0) return null;
+
+  return {
+    name,
+    tvgId: event.id ?? "",
+    logo: event.logoUrl ?? event.image ?? "",
+    group: "Events",
+    sources,
+  };
+}
+
 async function loadGateway(): Promise<LoadedPlaylist> {
-  const result = await fetchGatewayChannels();
+  const [result, eventResult] = await Promise.all([
+    fetchGatewayChannels(),
+    fetchGatewayEvents(),
+  ]);
+
   const entries = result.channels
     .map(toGatewayEntry)
+    .filter((entry): entry is RawEntry => Boolean(entry));
+
+  const eventEntries = eventResult.events
+    .map(toGatewayEventEntry)
     .filter((entry): entry is RawEntry => Boolean(entry));
 
   return {
@@ -371,6 +432,12 @@ async function loadGateway(): Promise<LoadedPlaylist> {
       count: entries.length,
     },
     entries,
+    eventEntries,
+    eventStatus: {
+      name: "Gateway Events",
+      ok: eventResult.ok,
+      count: eventEntries.length,
+    },
   };
 }
 
@@ -404,7 +471,11 @@ async function buildChannels(): Promise<void> {
 
   // Gateway diletakkan lebih dulu agar sumber resmi (URL bertanda tangan +
   // metadata DRM) menang saat nama channel sama dengan playlist M3U.
-  const entries = [...gateway.entries, ...loaded.flatMap((item) => item.entries)];
+  const entries = [
+    ...(gateway.eventEntries ?? []),
+    ...gateway.entries,
+    ...loaded.flatMap((item) => item.entries),
+  ];
   if (entries.length === 0) {
     throw new Error("Semua playlist gagal dimuat");
   }
@@ -431,7 +502,11 @@ async function buildChannels(): Promise<void> {
     categories,
     total: channels.length,
     updatedAt: new Date().toISOString(),
-    playlists: [...loaded.map((item) => item.status), gateway.status],
+    playlists: [
+      ...loaded.map((item) => item.status),
+      gateway.status,
+      ...(gateway.eventStatus ? [gateway.eventStatus] : []),
+    ],
   };
   cache.builtAt = Date.now();
 }

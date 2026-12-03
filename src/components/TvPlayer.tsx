@@ -88,6 +88,22 @@ export default function TvPlayer({
 
   /* ---------- ambil sumber stream ---------- */
 
+  const advanceSource = useCallback((): boolean => {
+    if (failedIndexRef.current === index) return false;
+    failedIndexRef.current = index;
+
+    const next = channel.sources.findIndex((_item, itemIndex) => itemIndex > index);
+    if (next < 0) return false;
+
+    setNotice(`Sumber ${index + 1} gagal. Mencoba sumber ${next + 1}…`);
+    setStatus("loading");
+    setStream(null);
+    setErrorMessage("");
+    setIndex(next);
+    flashOsd();
+    return true;
+  }, [channel.sources, index, flashOsd]);
+
   useEffect(() => {
     let cancelled = false;
     failedIndexRef.current = -1;
@@ -110,6 +126,8 @@ export default function TvPlayer({
       })
       .catch(() => {
         if (cancelled) return;
+        // Sumber ditolak gateway/geo-block: coba sumber berikutnya.
+        if (advanceSource()) return;
         setStatus("error");
         setErrorMessage("Gagal menyiapkan sumber stream ini. Coba sumber lain atau muat ulang.");
       });
@@ -117,23 +135,11 @@ export default function TvPlayer({
     return () => {
       cancelled = true;
     };
-  }, [channel.id, index, attempt, source?.type]);
+  }, [channel.id, index, attempt, source?.type, advanceSource]);
 
   const handleFatal = useCallback(
     (message: string) => {
-      if (failedIndexRef.current === index) return;
-      failedIndexRef.current = index;
-
-      const next = channel.sources.findIndex((_item, itemIndex) => itemIndex > index);
-      if (next >= 0) {
-        setNotice(`Sumber ${index + 1} gagal. Mencoba sumber ${next + 1}…`);
-        setStatus("loading");
-        setStream(null);
-        setErrorMessage("");
-        setIndex(next);
-        flashOsd();
-        return;
-      }
+      if (advanceSource()) return;
 
       setStatus("error");
       setStream(null);
@@ -142,7 +148,7 @@ export default function TvPlayer({
           "Semua sumber sudah dicoba. Stream mungkin sedang offline atau memblokir proxy.",
       );
     },
-    [channel.sources, index, flashOsd],
+    [advanceSource],
   );
 
   const handleReady = useCallback(() => {

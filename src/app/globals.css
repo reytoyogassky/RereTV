@@ -380,7 +380,7 @@ kbd {
   opacity: 1;
 }
 
-/* range input: slider seek & volume */
+/* range input: slider volume */
 .pov-range {
   --p: 0%;
   -webkit-appearance: none;
@@ -451,10 +451,6 @@ kbd {
   transform: scale(1.25);
 }
 
-.pov-seek {
-  width: 100%;
-}
-
 .pov-vol {
   height: 16px;
 }
@@ -481,18 +477,25 @@ kbd {
 }
 
 .pov-live:not(:disabled):hover {
-  background: rgba(139, 92, 246, 0.28);
-  border-color: rgba(167, 139, 250, 0.55);
+  background: rgba(251, 113, 133, 0.26);
+  border-color: rgba(251, 113, 133, 0.7);
 }
 
 .pov-live:disabled {
   cursor: default;
 }
 
-.pov-live.at-live {
-  border-color: rgba(251, 113, 133, 0.4);
-  background: rgba(251, 113, 133, 0.12);
+/* Belum di tepi live: tombol merah yang mengajak lompat ke siaran langsung. */
+.pov-live:not(.at-live) {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(251, 113, 133, 0.14);
   color: #ffe4e9;
+}
+
+.pov-live.at-live {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.12);
+  color: #d1fae5;
 }
 
 .pov-live .live-dot {
@@ -501,14 +504,13 @@ kbd {
 }
 
 .pov-live.at-live .live-dot {
-  background: var(--danger);
-  box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.18);
+  background: var(--ok);
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18);
 }
 
 .pov-live:not(.at-live) .live-dot {
-  background: var(--muted-2);
-  box-shadow: none;
-  animation: none;
+  background: var(--danger);
+  box-shadow: 0 0 0 4px rgba(251, 113, 133, 0.18);
 }
 
 .pov-time {
@@ -517,6 +519,27 @@ kbd {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* keterlambatan siaran (pengganti bar geser waktu) */
+.pov-delay {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #c9d1ee;
+  font-size: 10.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pov-delay b {
+  color: #fff;
+  font-weight: 800;
 }
 
 /* fullscreen: seluruh layar TV */

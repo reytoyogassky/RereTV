@@ -58,8 +58,6 @@ const HIDE_DELAY = 3200;
 const HIDE_DELAY_FULLSCREEN = 5000;
 /** Jarak (detik) dari tepi live yang masih dianggap "LIVE". */
 const LIVE_EDGE = 12;
-/** Jendela seek minimum (detik) supaya bar geser layak ditampilkan. */
-const MIN_DVR_WINDOW = 15;
 
 function clock(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -68,6 +66,15 @@ function clock(totalSeconds: number): string {
   const s = safe % 60;
   const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
   return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
+}
+
+/** Keterlambatan siaran dari tepi live, mis. "8 detik" atau "1 menit 12 detik". */
+function formatDelay(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe < 60) return `${safe} detik`;
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return s > 0 ? `${m} menit ${s} detik` : `${m} menit`;
 }
 
 function readTime(video: HTMLVideoElement): TimeState {
@@ -119,7 +126,6 @@ export default function PlayerOverlay({
     end: 0,
     duration: NaN,
   });
-  const [scrub, setScrub] = useState<number | null>(null);
   const [visible, setVisible] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -138,18 +144,11 @@ export default function PlayerOverlay({
 
   const isLive =
     !Number.isFinite(time.duration) || time.duration > 43_200 || Boolean(engineLive?.());
-  const windowLen = Math.max(0, time.end - time.start);
-  const canSeek = isLive ? windowLen > MIN_DVR_WINDOW : Number.isFinite(time.duration);
   const behind = Math.max(0, time.end - time.position);
   // Saat dijeda, posisi tidak lagi mengikuti siaran, jadi bukan "LIVE" walau
   // jaraknya masih kecil dari tepi live.
   const atLive = isLive && !paused && behind <= LIVE_EDGE;
-
-  const rangeStart = isLive ? time.start : 0;
-  const rangeLen = isLive ? windowLen : Number.isFinite(time.duration) ? time.duration : 0;
-  const progress =
-    rangeLen > 0 ? Math.min(1, Math.max(0, (time.position - rangeStart) / rangeLen)) : 0;
-  const shown = scrub ?? progress;
+  const showDelay = isLive && time.end > 0;
 
   /* ---------- tampil / sembunyi ---------- */
 
@@ -170,7 +169,7 @@ export default function PlayerOverlay({
   }, [clearHide]);
 
   // Selama video dijeda atau menu terbuka, overlay tidak boleh hilang.
-  const pinned = paused || menuOpen || scrub !== null;
+  const pinned = paused || menuOpen;
   useEffect(() => {
     if (pinned) {
       clearHide();
@@ -319,34 +318,6 @@ export default function PlayerOverlay({
     [videoRef],
   );
 
-  const seekTo = useCallback(
-    (fraction: number) => {
-      const video = videoRef.current;
-      if (!video) return;
-      const current = readTime(video);
-      const live = !Number.isFinite(current.duration) || current.duration > 43_200;
-      const from = live ? current.start : 0;
-      const length = live ? current.end - current.start : current.duration;
-      if (!Number.isFinite(length) || length <= 0) return;
-      video.currentTime = from + length * Math.min(1, Math.max(0, fraction));
-    },
-    [videoRef],
-  );
-
-  const skip = useCallback(
-    (delta: number) => {
-      const video = videoRef.current;
-      if (!video) return;
-      const current = readTime(video);
-      const live = !Number.isFinite(current.duration) || current.duration > 43_200;
-      const min = live ? current.start : 0;
-      const max = live ? current.end : current.duration;
-      if (!Number.isFinite(max) || max <= min) return;
-      video.currentTime = Math.min(max, Math.max(min, video.currentTime + delta));
-    },
-    [videoRef],
-  );
-
   const goLive = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -467,13 +438,11 @@ export default function PlayerOverlay({
           break;
         case "ArrowLeft":
           event.preventDefault();
-          if (event.shiftKey) skip(-10);
-          else changeVolume(Math.round(((current?.muted ? 0 : (current?.volume ?? 1)) - 0.05) * 100) / 100);
+          changeVolume(Math.round(((current?.muted ? 0 : (current?.volume ?? 1)) - 0.05) * 100) / 100);
           break;
         case "ArrowRight":
           event.preventDefault();
-          if (event.shiftKey) skip(10);
-          else changeVolume(Math.round(((current?.muted ? 0 : (current?.volume ?? 1)) + 0.05) * 100) / 100);
+          changeVolume(Math.round(((current?.muted ? 0 : (current?.volume ?? 1)) + 0.05) * 100) / 100);
           break;
         default:
           return;
@@ -483,16 +452,14 @@ export default function PlayerOverlay({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [keysEnabled, togglePlay, toggleMute, toggleFullscreen, skip, changeVolume, goLive, wake, videoRef]);
+  }, [keysEnabled, togglePlay, toggleMute, toggleFullscreen, changeVolume, goLive, wake, videoRef]);
 
   /* ---------- render ---------- */
 
   const volumeValue = muted ? 0 : volume;
-  const timeLabel = isLive
-    ? atLive
-      ? null
-      : `-${clock(behind)}`
-    : `${clock(time.position)} / ${clock(time.duration)}`;
+  const timeLabel = !isLive
+    ? `${clock(time.position)} / ${clock(time.duration)}`
+    : null;
 
   return (
     <div
@@ -544,27 +511,6 @@ export default function PlayerOverlay({
       </button>
 
       <div className="pov-dock" onClick={(event) => event.stopPropagation()}>
-        {canSeek && (
-          <input
-            type="range"
-            className="pov-range pov-seek"
-            min={0}
-            max={1000}
-            step={1}
-            value={Math.round(shown * 1000)}
-            style={{ ["--p" as string]: `${shown * 100}%` }}
-            aria-label="Geser waktu"
-            onChange={(event) => {
-              const fraction = Number(event.target.value) / 1000;
-              setScrub(fraction);
-              seekTo(fraction);
-            }}
-            onPointerUp={() => setScrub(null)}
-            onKeyUp={() => setScrub(null)}
-            onBlur={() => setScrub(null)}
-          />
-        )}
-
         <div className="pov-row">
           <button
             type="button"
@@ -624,23 +570,40 @@ export default function PlayerOverlay({
 
           {timeLabel && <span className="pov-time">{timeLabel}</span>}
 
+          {!isLive && (
+            <span
+              className="pov-delay pov-nonlive"
+              title="Sumber ini VOD/klip, bukan siaran langsung, jadi tidak ada tepi live untuk disinkronkan"
+            >
+              Bukan live
+            </span>
+          )}
+
+          {showDelay && (
+            <span className="pov-delay" title="Keterlambatan dari tepi siaran langsung">
+              Delay <b>{formatDelay(behind)}</b>
+            </span>
+          )}
+
           {isLive ? (
             <button
               type="button"
               className={`pov-live ${atLive ? "at-live" : ""}`}
               onClick={goLive}
               disabled={atLive}
-              aria-label={atLive ? "Sedang menonton langsung" : "Sinkronkan ke siaran langsung"}
+              aria-label={
+                atLive ? "Sudah di siaran langsung" : "Ke siaran langsung (benar-benar live)"
+              }
               title={
                 atLive
-                  ? "Sedang menonton langsung"
+                  ? "Sudah di siaran langsung"
                   : paused
-                    ? "Lanjutkan & sinkronkan ke siaran langsung"
-                    : "Kembali ke siaran langsung"
+                    ? `Lanjutkan & lompat ke siaran langsung (delay ${formatDelay(behind)})`
+                    : `Lompat ke siaran langsung (delay ${formatDelay(behind)})`
               }
             >
               <span className="live-dot" />
-              {atLive ? "LIVE" : "Ke LIVE"}
+              LIVE
             </button>
           ) : null}
 

@@ -78,6 +78,21 @@ export default function PlayerModal({
     };
   }, [onClose]);
 
+  const advanceSource = useCallback((): boolean => {
+    if (failedIndexRef.current === index) return false;
+    failedIndexRef.current = index;
+
+    const next = channel.sources.findIndex((_item, itemIndex) => itemIndex > index);
+    if (next < 0) return false;
+
+    setNotice(`Sumber ${index + 1} gagal. Mencoba sumber ${next + 1}…`);
+    setStatus("loading");
+    setStream(null);
+    setErrorMessage("");
+    setIndex(next);
+    return true;
+  }, [channel.sources, index]);
+
   useEffect(() => {
     let cancelled = false;
     failedIndexRef.current = -1;
@@ -100,6 +115,9 @@ export default function PlayerModal({
       })
       .catch(() => {
         if (cancelled) return;
+        // Jangan berhenti di error: sumber ini mungkin hanya sedang ditolak
+        // gateway/geo-block. Lanjut ke sumber berikutnya.
+        if (advanceSource()) return;
         setStatus("error");
         setErrorMessage("Gagal menyiapkan sumber stream ini. Coba sumber lain atau muat ulang.");
       });
@@ -107,22 +125,11 @@ export default function PlayerModal({
     return () => {
       cancelled = true;
     };
-  }, [channel.id, index, attempt, source?.type]);
+  }, [channel.id, index, attempt, source?.type, advanceSource]);
 
   const handleFatal = useCallback(
     (message: string) => {
-      if (failedIndexRef.current === index) return;
-      failedIndexRef.current = index;
-
-      const next = channel.sources.findIndex((_item, itemIndex) => itemIndex > index);
-      if (next >= 0) {
-        setNotice(`Sumber ${index + 1} gagal. Mencoba sumber ${next + 1}…`);
-        setStatus("loading");
-        setStream(null);
-        setErrorMessage("");
-        setIndex(next);
-        return;
-      }
+      if (advanceSource()) return;
 
       setStatus("error");
       setStream(null);
@@ -131,7 +138,7 @@ export default function PlayerModal({
           "Semua sumber sudah dicoba. Stream mungkin sedang offline atau memblokir proxy.",
       );
     },
-    [channel.sources, index],
+    [advanceSource],
   );
 
   const handleReady = useCallback(() => {

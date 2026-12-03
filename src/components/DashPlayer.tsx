@@ -68,6 +68,14 @@ export default function DashPlayer({
 
     let disposed = false;
     let player: shaka.Player | null = null;
+    let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+    };
 
     setSections([]);
     playerRef.current = null;
@@ -250,7 +258,14 @@ export default function DashPlayer({
           streaming: {
             bufferingGoal: 30,
             rebufferingGoal: 2,
-            retryParameters: { maxAttempts: 3, baseDelay: 500, timeout: 20_000 },
+            // Jangan menunggu terlalu lama saat sumber memang mati (mis. gateway
+            // upstream membalas 502): batasi retry agar fallback sumber cepat.
+            retryParameters: { maxAttempts: 2, baseDelay: 400, timeout: 12_000 },
+          },
+        });
+        player.configure({
+          manifest: {
+            retryParameters: { maxAttempts: 2, baseDelay: 400, timeout: 12_000 },
           },
         });
 
@@ -289,20 +304,31 @@ export default function DashPlayer({
                     : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
                 let text = new TextDecoder().decode(bytes);
 
-                if (text.includes("<MPD") && !/<cenc:pssh/i.test(text)) {
+                if (text.includes("<MPD")) {
                   if (!/xmlns:cenc=/i.test(text)) {
                     text = text.replace(
                       /<MPD\b/,
                       '<MPD xmlns:cenc="urn:mpeg:cenc:2013"',
                     );
                   }
+
+                  // Jangan lewati injeksi hanya karena MPD sudah punya
+                  // <cenc:pssh> PlayReady. Yang dibutuhkan Shaka adalah PSSH
+                  // di elemen ContentProtection Widevine itu sendiri.
                   text = text.replace(
-                    /<ContentProtection\b[^>]*schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"[^>]*(\/?)>/i,
-                    (match, selfClosing: string) =>
-                      selfClosing === "/"
-                        ? `${match.slice(0, -2)}><cenc:pssh>${pssh}</cenc:pssh></ContentProtection>`
-                        : `${match}<cenc:pssh>${pssh}</cenc:pssh>`,
+                    /<ContentProtection\b[^>]*schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"[^>]*?(?:\/>|>[\s\S]*?<\/ContentProtection>)/gi,
+                    (element: string) => {
+                      if (/<cenc:pssh\b/i.test(element)) return element;
+                      if (/\/>\s*$/i.test(element)) {
+                        return `${element.replace(/\/>\s*$/, "")}><cenc:pssh>${pssh}</cenc:pssh></ContentProtection>`;
+                      }
+                      return element.replace(
+                        /<\/ContentProtection>\s*$/i,
+                        `<cenc:pssh>${pssh}</cenc:pssh></ContentProtection>`,
+                      );
+                    },
                   );
+
                   response.data = new TextEncoder().encode(text).buffer;
                 }
               } catch {
@@ -336,15 +362,16 @@ export default function DashPlayer({
           // Error RECOVERABLE (severity 1) ditangani internal Shaka; jangan
           // memicu fallback sumber hanya karena gangguan sementara.
           if (detail?.severity === 1) return;
-          console.error(
-            "[RereTv] Shaka error " +
+          // Sumber yang gagal akan otomatis diganti (lihat PlayerModal/TvPlayer),
+          // jadi ini peringatan, bukan error aplikasi yang fatal.
+          console.warn(
+            "[RereTv] Sumber DASH bermasalah, mencoba sumber berikutnya: " +
               JSON.stringify({
                 code: detail?.code,
                 category: detail?.category,
                 severity: detail?.severity,
                 message: detail?.message,
-                data: detail?.data,
-                text: String(detail),
+                uri: Array.isArray(detail?.data) ? detail.data[0] : undefined,
               }),
           );
           fatalRef.current(detail?.message || "Gagal memutar stream DASH.");
@@ -361,6 +388,17 @@ export default function DashPlayer({
         syncTracks(player);
         readyRef.current();
         playWithFallback(video);
+
+        // Manifest bisa termuat padahal init/segmen upstream gagal terus (mis.
+        // gateway membalas 502 tanpa memicu event error). Watchdog memastikan
+        // sumber yang macet tetap beralih ke sumber berikutnya.
+        video.addEventListener("canplay", clearStallTimer);
+        video.addEventListener("playing", clearStallTimer);
+        clearStallTimer();
+        stallTimer = setTimeout(() => {
+          if (disposed || video.readyState >= 2 || video.currentTime > 0) return;
+          fatalRef.current("Sumber DASH tidak merespons (timeout).");
+        }, 15_000);
       } catch (error) {
         if (!disposed) {
           const message =
@@ -372,6 +410,9 @@ export default function DashPlayer({
 
     return () => {
       disposed = true;
+      clearStallTimer();
+      video.removeEventListener("canplay", clearStallTimer);
+      video.removeEventListener("playing", clearStallTimer);
       if (playerRef.current === player) playerRef.current = null;
       syncRef.current = null;
       player?.destroy();
@@ -415,16 +456,28 @@ export default function DashPlayer({
 
   const isLive = useCallback(() => Boolean(playerRef.current?.isLive()), []);
 
-  /** Sinkron ke tepi live memakai seek range Shaka (tetap benar setelah jeda lama). */
+  /**
+   * Lompat ke siaran langsung yang sebenarnya. `goToLive()` memakai ambang
+   * internal Shaka, jadi setelahnya posisi dipaksa ke tepi seek range agar
+   * delay benar-benar hilang.
+   */
   const goLive = useCallback(() => {
     const instance = playerRef.current;
     if (!instance) return;
     try {
       instance.goToLive();
     } catch {
-      const video = videoRef.current;
+      // lanjut ke pemaksaan posisi di bawah
+    }
+
+    const video = videoRef.current;
+    try {
       const { end } = instance.seekRange();
-      if (video && Number.isFinite(end)) video.currentTime = Math.max(0, end - 1.5);
+      if (video && Number.isFinite(end) && end > 0) {
+        video.currentTime = Math.max(0, end - 0.5);
+      }
+    } catch {
+      // seekRange belum tersedia; abaikan
     }
   }, []);
 

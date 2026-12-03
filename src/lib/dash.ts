@@ -1,5 +1,6 @@
 import { clearKeysOfDrm, parseLicenseKey } from "./drm";
 import type {
+  DrmType,
   InternalSource,
   StreamSourceResponse,
   UpstreamHeaders,
@@ -18,6 +19,96 @@ export function parseClearKeys(
 }
 
 const WIDEVINE_SYSTEM_ID = "edef8ba979d64acea3c827dcd51d21ed";
+
+interface ManifestDrm {
+  encrypted: boolean;
+  kids: string[];
+  systems: Set<"widevine" | "playready" | "clearkey">;
+}
+
+/** Baca ContentProtection / default_KID agar metadata gateway bisa dicocokkan. */
+function inspectManifest(text: string): ManifestDrm {
+  const systems: ManifestDrm["systems"] = new Set();
+  if (/edef8ba9-79d6-4ace-a3c8-27dcd51d21ed/i.test(text)) systems.add("widevine");
+  if (/9a04f079-9840-4286-ab92-e65be0885f95/i.test(text)) systems.add("playready");
+  if (/e2719d58-a985-b3c9-781a-b030af78d30e/i.test(text)) systems.add("clearkey");
+
+  const kids = [
+    ...new Set(
+      [...text.matchAll(/default_KID="([^"]+)"/gi)]
+        .map((match) => match[1].replace(/[{}-]/g, "").toLowerCase())
+        .filter((kid) => /^[0-9a-f]{32}$/.test(kid)),
+    ),
+  ];
+
+  const encrypted =
+    /<ContentProtection\b/i.test(text) ||
+    kids.length > 0 ||
+    /<cenc:pssh\b/i.test(text);
+
+  return { encrypted, kids, systems };
+}
+
+/**
+ * Selaraskan metadata DRM dari playlist/gateway dengan isi MPD sebenarnya.
+ * Gateway kadang salah label (ClearKey tanpa key yang cocok, MPD ternyata
+ * Widevine, atau MPD justru tidak terenkripsi).
+ */
+function reconcileDrm(input: {
+  declaredType: DrmType;
+  clearKeys?: Record<string, string>;
+  licenseUrl?: string;
+  manifest: ManifestDrm | null;
+}): { drmType: DrmType; clearKeys?: Record<string, string>; licenseUrl?: string } {
+  const { manifest } = input;
+  let clearKeys = input.clearKeys;
+
+  // Manifest tidak bisa dibaca: percayai metadata gateway.
+  if (!manifest) {
+    return {
+      drmType: input.declaredType,
+      clearKeys,
+      licenseUrl: input.licenseUrl,
+    };
+  }
+
+  // MPD tanpa ContentProtection berarti segmen tidak terenkripsi. Jangan
+  // biarkan ClearKey/license URL palsu membuat Shaka menolak stream.
+  if (!manifest.encrypted) {
+    return { drmType: "", clearKeys: undefined, licenseUrl: undefined };
+  }
+
+  // Buang KID yang tidak ada di MPD (key dari stream lain / sudah berubah).
+  if (clearKeys && manifest.kids.length > 0) {
+    const filtered: Record<string, string> = {};
+    for (const kid of manifest.kids) {
+      const key = clearKeys[kid];
+      if (key) filtered[kid] = key;
+    }
+    clearKeys = Object.keys(filtered).length > 0 ? filtered : undefined;
+  }
+
+  if (input.declaredType === "clearkey" || clearKeys) {
+    if (clearKeys) {
+      return { drmType: "clearkey", clearKeys };
+    }
+    // Gateway bilang ClearKey tapi KID tidak cocok. Jika ada license URL
+    // dan MPD benar-benar Widevine/PlayReady, pakai jalur lisensi itu.
+    if (input.licenseUrl && manifest.systems.has("widevine")) {
+      return { drmType: "widevine", licenseUrl: input.licenseUrl };
+    }
+    if (input.licenseUrl && manifest.systems.has("playready")) {
+      return { drmType: "playready", licenseUrl: input.licenseUrl };
+    }
+    return { drmType: "clearkey" };
+  }
+
+  return {
+    drmType: input.declaredType,
+    clearKeys,
+    licenseUrl: input.licenseUrl,
+  };
+}
 
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
@@ -143,22 +234,20 @@ export async function prepareSource(
 ): Promise<StreamSourceResponse> {
   const proxyUrl = makeProxyUrl(source.url, source.headers);
   const clearKeys = clearKeysOf(source);
-  const drmType = source.drm?.type ?? "";
-  const licenseUrl = source.drm?.licenseUrl
-    ? makeProxyUrl(source.drm.licenseUrl, licenseHeaders(source))
-    : undefined;
-
-  const drmFields = {
-    ...(drmType ? { drmType } : {}),
-    ...(licenseUrl ? { licenseUrl } : {}),
-  };
+  const declaredType: DrmType =
+    source.drm?.type ??
+    (clearKeys ? "clearkey" : source.drm?.licenseUrl ? "widevine" : "");
+  const declaredLicenseUrl = source.drm?.licenseUrl;
 
   if (source.type !== "dash") {
     return {
       proxyUrl,
       type: source.type,
       ...(clearKeys ? { clearKeys } : {}),
-      ...drmFields,
+      ...(declaredType ? { drmType: declaredType } : {}),
+      ...(declaredLicenseUrl
+        ? { licenseUrl: makeProxyUrl(declaredLicenseUrl, licenseHeaders(source)) }
+        : {}),
     };
   }
   const hosts = new Set<string>();
@@ -175,6 +264,7 @@ export async function prepareSource(
   addHost(source.url);
   let manifestUrl = source.url;
   let pssh: string | undefined;
+  let manifestDrm: ManifestDrm | null = null;
 
   try {
     const response = await fetch(source.url, {
@@ -188,6 +278,7 @@ export async function prepareSource(
       addHost(response.url);
       if (response.url) manifestUrl = response.url;
       const text = await response.text();
+      manifestDrm = inspectManifest(text);
 
       if (text.length < 6_000_000) {
         // Kumpulkan host dari BaseURL / media / initialization / Laurl.
@@ -198,8 +289,7 @@ export async function prepareSource(
       }
 
       const isWidevine =
-        drmType === "widevine" ||
-        /edef8ba9-79d6-4ace-a3c8-27dcd51d21ed/i.test(text);
+        declaredType === "widevine" || manifestDrm.systems.has("widevine");
 
       if (isWidevine) {
         const initUrl = findInitUrl(text, manifestUrl);
@@ -226,13 +316,23 @@ export async function prepareSource(
     // Tetap lanjut: biasanya segmen berada di host manifest.
   }
 
+  const reconciled = reconcileDrm({
+    declaredType,
+    clearKeys,
+    licenseUrl: declaredLicenseUrl,
+    manifest: manifestDrm,
+  });
+
   return {
     proxyUrl,
     proxyPrefix: makeProxyPrefix([...hosts], source.headers),
     type: "dash",
     originalUrl: manifestUrl,
-    ...(pssh ? { pssh } : {}),
-    ...(clearKeys ? { clearKeys } : {}),
-    ...drmFields,
+    ...(reconciled.drmType === "widevine" && pssh ? { pssh } : {}),
+    ...(reconciled.clearKeys ? { clearKeys: reconciled.clearKeys } : {}),
+    ...(reconciled.drmType ? { drmType: reconciled.drmType } : {}),
+    ...(reconciled.licenseUrl
+      ? { licenseUrl: makeProxyUrl(reconciled.licenseUrl, licenseHeaders(source)) }
+      : {}),
   };
 }

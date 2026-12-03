@@ -13,6 +13,8 @@ proxy agar bebas CORS, mixed content, dan header khusus (User-Agent/Referer).
 - Overlay kontrol kustom: play/jeda, volume (diingat), geser waktu (DVR), tombol LIVE, PiP, fullscreen.
 - **HLS** diputar dengan **hls.js** (fallback native HLS untuk Safari).
 - **DASH** diputar dengan **Shaka Player**.
+- **Kategori Events**: event/pertandingan yang sedang **LIVE** diambil dari
+  `/api/v2/app/events` gateway dan tampil sebagai channel (multi-server).
 - **DRM ClearKey** (`KID:KEY`) langsung dari playlist maupun gateway.
 - **DRM Widevine** untuk sumber gateway Vision+ (license URL + header otorisasi
   diproksikan lewat server).
@@ -76,10 +78,49 @@ npm start
 | `PROXY_SECRET`         | tidak | Secret HMAC untuk token proxy. **Wajib diganti saat production.**       |
 | `FAAETV_GATEWAY_BASE`  | tidak | Base URL gateway resmi. Default `https://tv.ferarchel-faeetv.web.id`.    |
 | `FAAETV_GATEWAY_SECRET`| tidak | Secret HMAC gateway. Default `FaaeTV-Official-2026` (hanya di server).   |
+| `HTTPS_PROXY` / `HTTP_PROXY` | tidak | Proxy keluar (mis. residensial Indonesia) untuk deploy di luar Indonesia. |
+| `NO_PROXY`             | tidak | Host yang tidak lewat proxy, mis. `localhost,127.0.0.1`.                 |
+| `NODE_OPTIONS`         | tidak | Isi `--use-env-proxy` agar `fetch()` Node memakai `HTTPS_PROXY`.          |
 
 Kalau `PROXY_SECRET` kosong, dipakai secret development. Ganti dengan string acak
 panjang sebelum deploy. `FAAETV_GATEWAY_SECRET` tidak pernah dikirim ke browser;
 hanya dipakai server untuk menandatangani request ke gateway.
+
+### Deploy di luar Indonesia (InstaBox/VPS asing)
+
+Gateway menandatangani setiap URL stream dengan **IP peminta** (parameter `ip=`).
+Banyak upstream (Vision+, cubmu, Transvision) hanya menerima IP Indonesia. Di
+InstaBox (Strasbourg, Prancis) hasilnya `403`, sedangkan di jaringan lokal
+Indonesia berjalan normal. Solusinya: jalankan server dengan proxy keluar
+Indonesia.
+
+```bash
+# Unix
+export HTTPS_PROXY="http://user:pass@proxy-indonesia:8080"
+export HTTP_PROXY="$HTTPS_PROXY"
+export NO_PROXY="localhost,127.0.0.1"
+npm run start:proxy
+```
+
+```powershell
+# Windows PowerShell
+$env:HTTPS_PROXY="http://user:pass@proxy-indonesia:8080"
+$env:HTTP_PROXY=$env:HTTPS_PROXY
+$env:NO_PROXY="localhost,127.0.0.1"
+npm run start:proxy
+```
+
+`start:proxy` menjalankan Next dengan `node --use-env-proxy`. Alternatifnya set
+`NODE_OPTIONS=--use-env-proxy` lalu `npm start`. Di platform seperti InstaBox,
+tambahkan `HTTPS_PROXY`, `HTTP_PROXY`, dan `NODE_OPTIONS=--use-env-proxy` pada
+environment variables.
+
+`--use-env-proxy` hanya didukung Node 22+ (Node 26 di proyek ini). Tanpa flag
+itu, `fetch()` mengabaikan `HTTPS_PROXY`. Verifikasi IP keluar server:
+
+```bash
+curl -x "$HTTPS_PROXY" https://ipinfo.io/json
+```
 
 ## Arsitektur
 
@@ -98,9 +139,9 @@ src/
     DashPlayer.tsx           # Shaka Player (dynamic import, DASH/DRM)
   lib/
     m3u.ts                   # Parser M3U toleran (EXTINF, VLC opt, KODIPROP)
-    gateway.ts               # Auth HMAC + fetch channel dari gateway resmi
+    gateway.ts               # Auth HMAC + fetch channel & event dari gateway resmi
     drm.ts                   # Normalisasi DRM, ClearKey, header lisensi
-    channels.ts              # Merge gateway + M3U, kategori, cache 5 menit
+    channels.ts              # Merge gateway + event live + M3U, kategori, cache 5 menit
     proxy.ts                 # Token HMAC, allowlist host, guard SSRF
     dash.ts                  # Sesi DASH + ClearKey + license URL
 ```
@@ -108,8 +149,8 @@ src/
 ### Alur stream
 
 1. `page.tsx` memanggil `getChannels()` → fetch kedua playlist **dan gateway resmi**
-   (cache 5 menit) → parse → merge berdasarkan nama channel (sumber gateway
-   diprioritaskan) → kategori.
+   (channel + event LIVE) (cache 5 menit) → parse → merge berdasarkan nama
+   channel (sumber gateway diprioritaskan) → kategori.
 2. Client hanya menerima metadata sumber (`type`, `label`, `host`, `drmType`),
    bukan URL asli.
 3. Saat channel dibuka, `/api/source` membuat token HMAC berisi host + header
@@ -172,8 +213,11 @@ player.configure({
   sesi harus memuat host segmen. Host yang tidak tercantum di MPD akan ditolak.
 - **Logo tidak muncul**: sebagian host logo memblokir hotlink; kartu otomatis
   menampilkan inisial channel.
-- **DASH ClearKey gagal**: cek console; pastikan MPD memang memakai
-  `org.w3.clearkey`, bukan Widevine.
+- **DASH ClearKey gagal**: app mencocokkan `KID:KEY` gateway dengan
+  `default_KID` di MPD. Jika tidak cocok, key dibuang dan—bila ada license
+  URL—otomatis beralih ke Widevine/PlayReady. Cek console untuk detail.
+- **403 khusus di server deploy, lancar di lokal**: server berada di luar
+  Indonesia. Lihat bagian *Deploy di luar Indonesia* dan pasang proxy keluar.
 - **Widevine ditolak**: pastikan memakai Chrome/Edge desktop dengan CDM Widevine
   aktif. Request 2 byte (`08 04`) adalah service certificate request yang normal;
   proxy meneruskannya, jadi jangan memblokirnya di level browser/firewall.

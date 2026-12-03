@@ -241,34 +241,56 @@ export default function HlsPlayer({
     syncRef.current?.(instance);
   }, []);
 
+  /**
+   * Deteksi live yang tahan ABR: level yang aktif/termuat bisa berbeda dari
+   * level 0 (dan detailnya belum tentu sudah ada), jadi periksa level aktif,
+   * lalu level mana pun yang detailnya sudah termuat, lalu `liveSyncPosition`.
+   */
   const isLive = useCallback(() => {
     const instance = hlsRef.current;
     if (!instance) return false;
-    const level = instance.levels?.[instance.currentLevel >= 0 ? instance.currentLevel : 0];
-    return Boolean(level?.details?.live);
+
+    const levels = instance.levels ?? [];
+    for (const index of [instance.currentLevel, instance.loadLevel]) {
+      if (typeof index === "number" && index >= 0) {
+        const details = levels[index]?.details;
+        if (details) return Boolean(details.live);
+      }
+    }
+
+    const anyDetails = levels.find((level) => level.details)?.details;
+    if (anyDetails) return Boolean(anyDetails.live);
+
+    // Playlist belum terurai: posisi live-sync hanya diisi untuk stream live.
+    return typeof instance.liveSyncPosition === "number";
   }, []);
 
   /**
-   * Sinkron ke siaran langsung: setelah jeda lama playlist sudah bergeser,
-   * jadi muat ulang segmen dari posisi live-sync, bukan sekadar seek.
+   * Lompat ke siaran langsung yang sebenarnya: buang posisi tertinggal dengan
+   * memuat ulang segmen dari tepi paling akhir, bukan sekadar seek ke
+   * `liveSyncPosition` yang masih menyisakan delay beberapa segmen.
    */
   const goLive = useCallback(() => {
     const instance = hlsRef.current;
     const video = videoRef.current;
     if (!video) return;
 
+    const { seekable } = video;
+    const edge =
+      seekable && seekable.length > 0 ? seekable.end(seekable.length - 1) : null;
     const target =
-      instance?.liveSyncPosition ??
-      (video.seekable.length > 0 ? video.seekable.end(video.seekable.length - 1) - 1.5 : null);
+      edge != null ? Math.max(0, edge - 0.5) : (instance?.liveSyncPosition ?? null);
 
     if (instance) {
       try {
+        // Muat ulang playlist dari tepi agar buffer lama yang tertinggal dibuang.
         instance.startLoad(target ?? -1);
       } catch {
         // abaikan: lanjut ke seek manual
       }
     }
-    if (target != null && Number.isFinite(target)) video.currentTime = Math.max(0, target);
+    if (target != null && Number.isFinite(target)) video.currentTime = target;
+    video.play().catch(() => undefined);
   }, []);
 
   return (
