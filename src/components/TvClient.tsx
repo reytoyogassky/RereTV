@@ -14,9 +14,11 @@ import {
   writeJson,
   type ListTab,
 } from "@/lib/tv";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import ChannelPanel from "./ChannelPanel";
 import GuideOverlay from "./GuideOverlay";
 import HelpOverlay from "./HelpOverlay";
+import { MobileNav, MobileNowBar, type MobileTab } from "./MobileNav";
 import TvPlayer from "./TvPlayer";
 import { IconRefresh, IconSignal } from "./Icons";
 
@@ -42,6 +44,12 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
   const [panel, setPanel] = useState<Panel>("none");
   const [searchOnOpen, setSearchOnOpen] = useState(false);
   const [osdTick, setOsdTick] = useState(0);
+  const [searchTick, setSearchTick] = useState(0);
+
+  // HP potret: video di atas, daftar channel + navigasi bawah menempel di bawahnya.
+  const docked = useMediaQuery("(max-width: 900px) and (orientation: portrait)");
+  const dockedRef = useRef(false);
+  dockedRef.current = docked;
 
   const [buffer, setBuffer] = useState("");
   const [toast, setToast] = useState("");
@@ -108,7 +116,13 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
     } catch {
       return;
     }
-    notify("Tekan Enter untuk daftar channel · H untuk bantuan keyboard", 7000);
+    const touch = window.matchMedia("(hover: none)").matches;
+    notify(
+      touch
+        ? "Geser atas/bawah di video untuk ganti channel · ketuk dua kali untuk layar penuh"
+        : "Tekan Enter untuk daftar channel · H untuk bantuan keyboard",
+      7000,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storageReady, Boolean(active)]);
 
@@ -220,6 +234,11 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
   }, [notify]);
 
   const openList = useCallback((withSearch = false) => {
+    // Mode HP: daftar sudah tampil permanen, cukup fokus ke kolom cari.
+    if (dockedRef.current) {
+      if (withSearch) setSearchTick((value) => value + 1);
+      return;
+    }
     setSearchOnOpen(withSearch);
     setPanel("list");
   }, []);
@@ -230,6 +249,25 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
   }, []);
 
   const closePanel = useCallback(() => setPanel("none"), []);
+
+  // Rotasi dari landscape (panel overlay terbuka) ke potret: tutup overlay-nya.
+  useEffect(() => {
+    if (docked && panel === "list") setPanel("none");
+  }, [docked, panel]);
+
+  const onMobileTab = useCallback(
+    (tab: MobileTab) => {
+      if (tab === "guide") {
+        openGuide();
+        return;
+      }
+      setPanel((current) => (current === "guide" ? "none" : current));
+      if (tab === "fav") setTabId(TAB_FAV);
+      else if (tab === "list") setTabId((current) => (current === TAB_FAV ? TAB_ALL : current));
+      else setSearchTick((value) => value + 1);
+    },
+    [openGuide],
+  );
 
   /* ---------- input nomor channel ---------- */
 
@@ -422,7 +460,7 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
   };
 
   return (
-    <div className="tv" data-fs-root>
+    <div className={`tv ${docked ? "is-docked" : ""}`} data-fs-root>
       <div className="tv-backdrop" aria-hidden="true" />
 
       {active ? (
@@ -436,7 +474,7 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
           active={panel === "none"}
           onChannelPrev={() => zap(-1)}
           onChannelNext={() => zap(1)}
-          onOpenList={() => openList(false)}
+          onOpenList={docked ? undefined : () => openList(false)}
           onOpenGuide={openGuide}
         />
       ) : (
@@ -489,7 +527,35 @@ export default function TvClient({ initialData, initialError }: TvClientProps) {
         {toast}
       </div>
 
-      {panel === "list" && <ChannelPanel {...listProps} onSwitch={openGuide} />}
+      {docked && active && (
+        <MobileNowBar
+          channel={active}
+          number={numberOf(active.id)}
+          isFavorite={favoriteSet.has(active.id)}
+          onPrev={() => zap(-1)}
+          onNext={() => zap(1)}
+          onToggleFavorite={() => toggleFavorite(active.id)}
+        />
+      )}
+
+      {docked && (
+        <ChannelPanel
+          {...listProps}
+          docked
+          focusSearchTick={searchTick}
+          onSwitch={openGuide}
+        />
+      )}
+
+      {docked && (
+        <MobileNav
+          current={panel === "guide" ? "guide" : tabId === TAB_FAV ? "fav" : "list"}
+          favoriteCount={favorites.filter((id) => numberMap.has(id)).length}
+          onSelect={onMobileTab}
+        />
+      )}
+
+      {panel === "list" && !docked && <ChannelPanel {...listProps} onSwitch={openGuide} />}
       {panel === "guide" && <GuideOverlay {...listProps} onSwitch={() => openList(false)} />}
       {panel === "help" && <HelpOverlay onClose={closePanel} />}
     </div>

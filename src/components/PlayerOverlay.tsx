@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type PointerEvent,
   type RefObject,
 } from "react";
 import {
@@ -112,6 +113,16 @@ export default function PlayerOverlay({
   const rootRef = useRef<HTMLDivElement>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTap = useRef(0);
+  const swipe = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    zone: "left" | "mid" | "right";
+    done: boolean;
+  } | null>(null);
+  const suppressClick = useRef(0);
+  const swipeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [swipeHint, setSwipeHint] = useState<"up" | "down" | "list" | "guide" | null>(null);
   const fullscreenRef = useRef(false);
   const mountedAt = useRef(0);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -257,6 +268,7 @@ export default function PlayerOverlay({
       clearInterval(ticker);
       for (const [name, handler] of events) video.removeEventListener(name, handler);
       if (toastTimer.current) clearTimeout(toastTimer.current);
+      if (swipeTimer.current) clearTimeout(swipeTimer.current);
     };
   }, [videoRef]);
 
@@ -266,6 +278,12 @@ export default function PlayerOverlay({
       const active = Boolean(stage) && document.fullscreenElement === stage;
       fullscreenRef.current = active;
       setFullscreen(active);
+      // HP: putar ke landscape saat fullscreen, bebaskan lagi saat keluar.
+      const orientation = screen.orientation as
+        | (ScreenOrientation & { lock?: (type: string) => Promise<void> })
+        | undefined;
+      if (active) orientation?.lock?.("landscape")?.catch(() => undefined);
+      else orientation?.unlock?.();
       // Mulai ulang timer dengan jeda yang sesuai mode.
       wake();
     };
@@ -376,6 +394,9 @@ export default function PlayerOverlay({
   const onSurfaceClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget) return;
+      // Klik susulan setelah geseran (ganti channel dll.) bukan ketukan.
+      if (Date.now() < suppressClick.current) return;
+
       const now = Date.now();
       if (now - lastTap.current < 280) {
         lastTap.current = 0;
@@ -389,11 +410,82 @@ export default function PlayerOverlay({
         wake();
         return;
       }
+
+      const touch = (event.nativeEvent as globalThis.PointerEvent).pointerType === "touch";
+      if (touch && !paused) {
+        // Layar sentuh: ketukan menyembunyikan kontrol (play/jeda lewat tombol tengah).
+        clearHide();
+        setVisible(false);
+        return;
+      }
       togglePlay();
       wake();
     },
-    [visible, wake, togglePlay, toggleFullscreen],
+    [visible, paused, wake, clearHide, togglePlay, toggleFullscreen],
   );
+
+  const flashSwipe = useCallback((kind: "up" | "down" | "list" | "guide") => {
+    setSwipeHint(kind);
+    if (swipeTimer.current) clearTimeout(swipeTimer.current);
+    swipeTimer.current = setTimeout(() => setSwipeHint(null), 700);
+    navigator.vibrate?.(10);
+  }, []);
+
+  /**
+   * Gestur geser di area video kosong (hanya layar sentuh):
+   * atas/bawah = ganti channel; geser ke kanan dari sisi kiri = daftar channel;
+   * geser ke kiri dari sisi kanan = panduan.
+   */
+  const onSwipeStart = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== "touch" || event.target !== event.currentTarget || menuOpen) {
+      swipe.current = null;
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = (event.clientX - rect.left) / Math.max(1, rect.width);
+    swipe.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      zone: ratio < 0.3 ? "left" : ratio > 0.7 ? "right" : "mid",
+      done: false,
+    };
+  };
+
+  const onSwipeMove = (event: PointerEvent<HTMLDivElement>) => {
+    const gesture = swipe.current;
+    if (!gesture || gesture.id !== event.pointerId || gesture.done) return;
+
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    const ax = Math.abs(dx);
+    const ay = Math.abs(dy);
+
+    if (ay > 64 && ay > ax * 1.5) {
+      const action = dy < 0 ? onChannelNext : onChannelPrev;
+      if (action) {
+        gesture.done = true;
+        action();
+        flashSwipe(dy < 0 ? "up" : "down");
+      }
+    } else if (ax > 72 && ax > ay * 1.5) {
+      if (dx > 0 && gesture.zone === "left" && onOpenList) {
+        gesture.done = true;
+        onOpenList();
+        flashSwipe("list");
+      } else if (dx < 0 && gesture.zone === "right" && onOpenGuide) {
+        gesture.done = true;
+        onOpenGuide();
+        flashSwipe("guide");
+      }
+    }
+
+    if (gesture.done) suppressClick.current = Date.now() + 450;
+  };
+
+  const onSwipeEnd = (event: PointerEvent<HTMLDivElement>) => {
+    if (swipe.current?.id === event.pointerId) swipe.current = null;
+  };
 
   /* ---------- shortcut keyboard ---------- */
 
@@ -466,8 +558,16 @@ export default function PlayerOverlay({
       ref={rootRef}
       className={`pov ${visible ? "is-visible" : ""} ${paused ? "is-paused" : ""}`}
       onClick={onSurfaceClick}
-      onPointerMove={wake}
-      onPointerDown={wake}
+      onPointerMove={(event) => {
+        wake();
+        onSwipeMove(event);
+      }}
+      onPointerDown={(event) => {
+        wake();
+        onSwipeStart(event);
+      }}
+      onPointerUp={onSwipeEnd}
+      onPointerCancel={onSwipeEnd}
     >
       <div className={`pov-volume-toast ${volumeToast ? "show" : ""}`} aria-hidden="true">
         {volumeValue === 0 ? <IconVolumeMute /> : <IconVolume />}
@@ -489,6 +589,21 @@ export default function PlayerOverlay({
           <IconVolumeMute />
           Suara dimatikan browser · tekan M atau klik untuk menyalakan
         </button>
+      )}
+
+      {swipeHint && (
+        <div className={`pov-swipe pov-swipe-${swipeHint}`} aria-hidden="true">
+          {swipeHint === "up" && <IconChevronUp />}
+          {swipeHint === "down" && <IconChevronDown />}
+          {swipeHint === "list" && <IconList />}
+          {swipeHint === "guide" && <IconGrid />}
+          <span>
+            {swipeHint === "up" && "Channel berikutnya"}
+            {swipeHint === "down" && "Channel sebelumnya"}
+            {swipeHint === "list" && "Daftar channel"}
+            {swipeHint === "guide" && "Panduan"}
+          </span>
+        </div>
       )}
 
       {buffering && !paused && (
@@ -526,7 +641,7 @@ export default function PlayerOverlay({
             <>
               <button
                 type="button"
-                className="pov-btn"
+                className="pov-btn pov-chan"
                 onClick={onChannelNext}
                 aria-label="Channel selanjutnya"
                 title="Channel selanjutnya (↑)"
@@ -535,7 +650,7 @@ export default function PlayerOverlay({
               </button>
               <button
                 type="button"
-                className="pov-btn"
+                className="pov-btn pov-chan"
                 onClick={onChannelPrev}
                 aria-label="Channel sebelumnya"
                 title="Channel sebelumnya (↓)"

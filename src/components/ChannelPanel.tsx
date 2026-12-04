@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel } from "@/lib/types";
 import { matchesQuery, pad, type ListTab } from "@/lib/tv";
+import { useSwipe } from "@/lib/useSwipe";
 import ChannelLogo from "./ChannelLogo";
 import ChannelTabs from "./ChannelTabs";
 import { IconDrm, IconGrid, IconSearch, IconStar } from "./Icons";
@@ -21,6 +22,10 @@ export interface ListViewProps {
   onClose: () => void;
   onSwitch: () => void;
   autoFocusSearch?: boolean;
+  /** Mode HP (potret): panel menempel di bawah video, bukan overlay. */
+  docked?: boolean;
+  /** Naik tiap kali tombol "Cari" di navigasi bawah ditekan. */
+  focusSearchTick?: number;
 }
 
 /**
@@ -40,6 +45,8 @@ export default function ChannelPanel({
   onClose,
   onSwitch,
   autoFocusSearch,
+  docked = false,
+  focusSearchTick = 0,
 }: ListViewProps) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -51,6 +58,19 @@ export default function ChannelPanel({
     () => channels.filter((channel) => matchesQuery(channel, query)),
     [channels, query],
   );
+
+  const stepTab = (delta: number) => {
+    const at = tabs.findIndex((tab) => tab.id === tabId);
+    const next = tabs[at + delta];
+    if (next) onTab(next.id);
+  };
+
+  // Docked: geser kiri/kanan = ganti tab. Overlay: geser ke kiri = tutup panel.
+  const swipe = useSwipe({
+    ignoreSelector: ".tv-tabs, input",
+    onLeft: () => (docked ? stepTab(1) : onClose()),
+    onRight: () => (docked ? stepTab(-1) : undefined),
+  });
 
   // Mulai dari channel yang sedang diputar.
   useEffect(() => {
@@ -65,8 +85,33 @@ export default function ChannelPanel({
   }, [autoFocusSearch]);
 
   useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-i="${highlight}"]`);
-    el?.scrollIntoView({ block: firstScroll.current ? "center" : "nearest" });
+    if (focusSearchTick > 0) searchRef.current?.focus();
+  }, [focusSearchTick]);
+
+  // Mode docked: ikuti channel yang sedang diputar (ganti channel dari tombol
+  // prev/next atau overlay) supaya daftar selalu menunjukkan posisinya.
+  useEffect(() => {
+    if (!docked) return;
+    const at = visible.findIndex((channel) => channel.id === activeId);
+    if (at >= 0) setHighlight(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, docked]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    const el = list?.querySelector<HTMLElement>(`[data-i="${highlight}"]`);
+    if (list && el) {
+      // Gulir hanya daftar ini (scrollIntoView bisa ikut menggeser layout HP).
+      const listRect = list.getBoundingClientRect();
+      const elRect = el.getBoundingClientRect();
+      if (firstScroll.current) {
+        list.scrollTop += elRect.top - listRect.top - (listRect.height - elRect.height) / 2;
+      } else if (elRect.top < listRect.top) {
+        list.scrollTop -= listRect.top - elRect.top + 6;
+      } else if (elRect.bottom > listRect.bottom) {
+        list.scrollTop += elRect.bottom - listRect.bottom + 6;
+      }
+    }
     firstScroll.current = false;
   }, [highlight, visible]);
 
@@ -74,6 +119,8 @@ export default function ChannelPanel({
   stateRef.current = { visible, highlight, tabs, tabId };
 
   useEffect(() => {
+    // Di mode docked, navigasi keyboard ditangani TvClient (↑↓ ganti channel).
+    if (docked) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -141,21 +188,29 @@ export default function ChannelPanel({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onTab, onTune, onToggleFavorite]);
+  }, [onTab, onTune, onToggleFavorite, docked]);
 
   return (
     <>
-      <div className="tv-scrim" onMouseDown={onClose} aria-hidden="true" />
-      <aside className="tv-panel" role="dialog" aria-modal="true" aria-label="Daftar channel">
-        <header className="tv-panel-head">
-          <div>
-            <p className="tv-kicker">RereTv</p>
-            <h2>Daftar Channel</h2>
-          </div>
-          <button type="button" className="tv-iconbtn" onClick={onSwitch} title="Panduan (G)">
-            <IconGrid />
-          </button>
-        </header>
+      {!docked && <div className="tv-scrim" onMouseDown={onClose} aria-hidden="true" />}
+      <aside
+        {...swipe}
+        className={`tv-panel ${docked ? "is-docked" : ""}`}
+        {...(docked
+          ? { "aria-label": "Daftar channel" }
+          : { role: "dialog", "aria-modal": true, "aria-label": "Daftar channel" })}
+      >
+        {!docked && (
+          <header className="tv-panel-head">
+            <div>
+              <p className="tv-kicker">RereTv</p>
+              <h2>Daftar Channel</h2>
+            </div>
+            <button type="button" className="tv-iconbtn" onClick={onSwitch} title="Panduan (G)">
+              <IconGrid />
+            </button>
+          </header>
+        )}
 
         <div className="tv-search">
           <IconSearch />
@@ -186,36 +241,50 @@ export default function ChannelPanel({
           {visible.length === 0 && (
             <p className="tv-empty">
               {tabId === "fav" && !query
-                ? "Belum ada favorit. Tekan V pada channel untuk menandai."
+                ? "Belum ada favorit. Ketuk ikon bintang pada channel untuk menandai."
                 : "Tidak ada channel yang cocok."}
             </p>
           )}
           {visible.map((channel, index) => {
             const playing = channel.id === activeId;
             const hasDrm = channel.sources.some((source) => source.drm);
+            const favorite = favoriteSet.has(channel.id);
             return (
-              <button
-                key={channel.id}
-                type="button"
-                role="option"
-                aria-selected={index === highlight}
-                data-i={index}
-                className={`tv-row ${index === highlight ? "hl" : ""} ${playing ? "playing" : ""}`}
-                onClick={() => onTune(channel)}
-                onMouseMove={() => index !== highlight && setHighlight(index)}
-              >
-                <span className="tv-row-num">{pad(numberOf(channel.id))}</span>
-                <span className="tv-row-logo">
-                  <ChannelLogo channel={channel} />
-                </span>
-                <span className="tv-row-text">
-                  <b>{channel.name}</b>
-                  <small>{channel.group}</small>
-                </span>
-                {hasDrm && <IconDrm className="tv-row-drm" />}
-                {favoriteSet.has(channel.id) && <IconStar filled className="tv-row-fav" />}
-                {playing && <span className="tv-row-live">LIVE</span>}
-              </button>
+              <div key={channel.id} className="tv-row-wrap">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === highlight}
+                  data-i={index}
+                  className={`tv-row ${index === highlight ? "hl" : ""} ${playing ? "playing" : ""}`}
+                  onClick={() => onTune(channel)}
+                  onMouseMove={() => index !== highlight && setHighlight(index)}
+                >
+                  <span className="tv-row-num">{pad(numberOf(channel.id))}</span>
+                  <span className="tv-row-logo">
+                    <ChannelLogo channel={channel} />
+                  </span>
+                  <span className="tv-row-text">
+                    <b>{channel.name}</b>
+                    <small>{channel.group}</small>
+                  </span>
+                  {hasDrm && <IconDrm className="tv-row-drm" />}
+                  {playing && <span className="tv-row-live">LIVE</span>}
+                </button>
+                <button
+                  type="button"
+                  className={`tv-row-star ${favorite ? "on" : ""}`}
+                  onClick={() => onToggleFavorite(channel.id)}
+                  aria-pressed={favorite}
+                  aria-label={
+                    favorite
+                      ? `Hapus ${channel.name} dari favorit`
+                      : `Tambahkan ${channel.name} ke favorit`
+                  }
+                >
+                  <IconStar filled={favorite} />
+                </button>
+              </div>
             );
           })}
         </div>

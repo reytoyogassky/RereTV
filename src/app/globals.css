@@ -2015,3 +2015,693 @@ kbd {
     animation: none;
   }
 }
+
+/* =====================================================================
+   MOBILE — navigasi bawah, layout potret (video di atas + daftar channel),
+   target sentuh, jarak aman (notch / home indicator), bottom sheet track.
+   Ditaruh di akhir file supaya menimpa aturan desktop dengan urutan.
+   ===================================================================== */
+
+:root {
+  --mnav-h: 58px;
+}
+
+html,
+body {
+  overscroll-behavior: none; /* cegah pull-to-refresh saat menggulir daftar */
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input[type="range"],
+.pov {
+  touch-action: manipulation; /* tanpa jeda 300ms & zoom dobel-ketuk */
+}
+
+.tv-list,
+.tv-guide-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ---------- tombol bintang favorit di tiap baris channel ---------- */
+
+.tv-row-wrap {
+  position: relative;
+}
+
+.tv-row {
+  padding-right: 54px;
+}
+
+.tv-row-star {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted-2);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.tv-row-star svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tv-row-star.on {
+  color: var(--gold);
+}
+
+.tv-row-star:active {
+  background: var(--surface-2);
+}
+
+/* di desktop bintang muncul saat hover/disorot supaya daftar tetap bersih */
+@media (hover: hover) {
+  .tv-row-star:not(.on) {
+    opacity: 0;
+  }
+
+  .tv-row-wrap:hover .tv-row-star,
+  .tv-row.hl + .tv-row-star,
+  .tv-row-star:focus-visible {
+    opacity: 1;
+  }
+}
+
+/* ---------- navigasi bawah & strip "sedang diputar" ---------- */
+
+.mnav {
+  position: relative;
+  z-index: 56;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(4, 1fr);
+  height: calc(var(--mnav-h) + env(safe-area-inset-bottom, 0px));
+  padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
+  border-top: 1px solid var(--stroke);
+  background: rgba(7, 10, 22, 0.97);
+}
+
+.mnav-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mnav-item.active {
+  color: #fff;
+}
+
+.mnav-item.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 32%;
+  right: 32%;
+  height: 2px;
+  border-radius: 0 0 3px 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+
+.mnav-item:active {
+  background: var(--surface);
+}
+
+.mnav-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+}
+
+.mnav-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mnav-item.active .mnav-icon svg {
+  color: #c4b5fd;
+}
+
+.mnav-badge {
+  position: absolute;
+  top: -5px;
+  right: -11px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+
+.mnow {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  border-top: 1px solid var(--stroke);
+  background: linear-gradient(90deg, rgba(139, 92, 246, 0.16), rgba(34, 211, 238, 0.05));
+}
+
+.mnow-logo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 46px;
+  height: 34px;
+  overflow: hidden;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mnow-logo img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.mnow-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mnow-text b,
+.mnow-text small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mnow-text b {
+  font-size: 14px;
+}
+
+.mnow-text em {
+  margin-right: 4px;
+  color: #c4b5fd;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.mnow-text small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.mnow-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--surface);
+  color: #e6e9ff;
+  cursor: pointer;
+}
+
+.mnow-btn:active {
+  background: var(--surface-2);
+}
+
+.mnow-btn.fav {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--gold);
+}
+
+/* ---------- layout potret: video di atas, daftar channel di bawah ---------- */
+
+.tv.is-docked {
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.tv.is-docked .tv-stage {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+
+.tv-panel.is-docked {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border-top: 1px solid var(--stroke);
+  border-right: 0;
+  background: linear-gradient(180deg, rgba(13, 17, 34, 0.96), rgba(6, 9, 20, 0.98));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  animation: none;
+}
+
+.tv-panel.is-docked .tv-search {
+  margin: 10px 14px 8px;
+}
+
+.tv-panel.is-docked .tv-tabs {
+  padding: 2px 14px 10px;
+}
+
+.tv-panel.is-docked .tv-keys {
+  display: none;
+}
+
+/* overlay pemutar yang lebih ringkas di atas video kecil */
+.tv.is-docked .pov-dock {
+  margin: 0 6px 6px;
+  padding: 6px 8px 4px;
+  border-radius: 14px;
+}
+
+.tv.is-docked .pov-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.tv.is-docked .pov-center {
+  width: 52px;
+  height: 52px;
+}
+
+.tv.is-docked .pov-chan,
+.tv.is-docked .pov-nonlive {
+  display: none; /* ganti channel lewat strip & daftar di bawah video */
+}
+
+.tv.is-docked .pov-delay {
+  margin-left: 2px;
+  padding: 4px 8px;
+  font-size: 10px;
+}
+
+.tv.is-docked .tv-osd {
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 14px;
+}
+
+.tv.is-docked .tv-osd-logo,
+.tv.is-docked .tv-osd-chips {
+  display: none;
+}
+
+.tv.is-docked .tv-toast,
+.tv.is-docked .tv-number {
+  top: 8px;
+}
+
+.tv.is-docked .tv-number {
+  right: 8px;
+  padding: 8px 12px;
+}
+
+/* panduan menutupi daftar tetapi menyisakan bar navigasi */
+.tv.is-docked .tv-guide {
+  bottom: calc(var(--mnav-h) + env(safe-area-inset-bottom, 0px));
+}
+
+/* fullscreen dari mode potret: hanya video yang tampil */
+.tv.is-docked:fullscreen {
+  padding-top: 0;
+}
+
+.tv.is-docked:fullscreen .tv-stage {
+  flex: 1;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.tv.is-docked:fullscreen .tv-panel,
+.tv.is-docked:fullscreen .mnav,
+.tv.is-docked:fullscreen .mnow {
+  display: none;
+}
+
+/* ---------- layar sentuh: target ketuk lebih besar ---------- */
+
+@media (pointer: coarse) {
+  .pov-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .tv-iconbtn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .tv-tab {
+    height: 38px;
+  }
+
+  .tv-row {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .tv-search {
+    height: 44px;
+  }
+
+  .tv-search input {
+    font-size: 16px; /* di bawah 16px iOS memperbesar halaman saat kolom difokus */
+  }
+
+  .pov-range {
+    height: 24px;
+  }
+
+  .track-option {
+    min-height: 44px;
+  }
+
+  .track-close {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+/* tetap muat dalam satu baris pada video potret yang sempit */
+.tv.is-docked .pov-btn {
+  width: 34px;
+  height: 34px;
+}
+
+/* ---------- jarak aman: notch & home indicator ---------- */
+
+@media (max-width: 900px) {
+  .tv-osd {
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 6px));
+    left: max(12px, calc(env(safe-area-inset-left, 0px) + 8px));
+  }
+
+  .tv-number {
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 6px));
+    right: max(12px, calc(env(safe-area-inset-right, 0px) + 8px));
+  }
+
+  .tv-toast {
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 6px));
+  }
+
+  .tv-guide-head {
+    padding-top: max(16px, calc(env(safe-area-inset-top, 0px) + 8px));
+    padding-left: max(18px, calc(env(safe-area-inset-left, 0px) + 10px));
+    padding-right: max(18px, calc(env(safe-area-inset-right, 0px) + 10px));
+  }
+
+  .pov-dock {
+    margin: 0 max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px))
+      max(8px, env(safe-area-inset-left, 0px));
+  }
+
+  .tv:fullscreen .pov-dock {
+    margin-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .tv.is-docked .pov-dock {
+    margin: 0 6px 6px;
+  }
+}
+
+/* ---------- landscape di HP (layar pendek) ---------- */
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .pov-dock {
+    padding: 6px 10px 4px;
+    border-radius: 14px;
+  }
+
+  .pov-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .pov-center {
+    width: 54px;
+    height: 54px;
+  }
+
+  .tv-osd {
+    padding: 7px 14px 7px 8px;
+    border-radius: 16px;
+  }
+
+  .tv-osd-chips {
+    display: none;
+  }
+
+  .tv-panel {
+    width: min(380px, 58vw);
+  }
+
+  .tv-keys {
+    display: none;
+  }
+
+  .tv-guide-head {
+    padding-bottom: 6px;
+  }
+
+  .tv-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+  }
+
+  .tv-nowplaying {
+    display: none;
+  }
+}
+
+/* ---------- pilihan track sebagai bottom sheet di HP ---------- */
+
+.track-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 119;
+  background: rgba(0, 0, 0, 0.5);
+  animation: fade-in 0.18s ease;
+}
+
+.track-panel.is-sheet {
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  width: auto;
+  max-height: 72vh;
+  max-height: min(72dvh, 460px);
+  padding: 14px 14px 10px;
+  border-radius: 20px;
+  animation: sheet-in 0.2s ease;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track-backdrop,
+  .track-panel.is-sheet {
+    animation: none;
+  }
+}
+
+/* =====================================================================
+   GESTUR SENTUH — geser atas/bawah ganti channel, geser dari sisi buka
+   daftar/panduan, geser kiri/kanan di daftar untuk ganti tab.
+   ===================================================================== */
+
+/* video menerima semua gestur sendiri (tanpa gulir/zoom bawaan browser) */
+.pov {
+  touch-action: none;
+}
+
+.pov-swipe {
+  position: absolute;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--stroke-strong);
+  border-radius: 999px;
+  background: rgba(9, 12, 26, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: swipe-pop 0.7s ease both;
+}
+
+.pov-swipe svg {
+  width: 18px;
+  height: 18px;
+  color: #c4b5fd;
+}
+
+.pov-swipe-up,
+.pov-swipe-down {
+  left: 50%;
+  translate: -50% 0;
+}
+
+.pov-swipe-up {
+  top: 28%;
+}
+
+.pov-swipe-down {
+  bottom: 38%;
+}
+
+.pov-swipe-list {
+  top: 50%;
+  left: max(14px, env(safe-area-inset-left, 0px));
+  margin-top: -20px;
+}
+
+.pov-swipe-guide {
+  top: 50%;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  margin-top: -20px;
+}
+
+@keyframes swipe-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+
+  15%,
+  70% {
+    opacity: 1;
+    transform: none;
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* ---------- bintang favorit di kartu panduan ---------- */
+
+.tv-tile-wrap {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.tv-tile-wrap .tv-tile {
+  flex: 1;
+  min-width: 0;
+}
+
+.tv-tile-wrap .tv-tile-top {
+  padding-right: 34px;
+}
+
+.tv-tile-star {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted-2);
+  cursor: pointer;
+}
+
+.tv-tile-star svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tv-tile-star.on {
+  color: var(--gold);
+}
+
+.tv-tile-star:active {
+  background: var(--surface-2);
+}
+
+@media (hover: hover) {
+  .tv-tile-star:not(.on) {
+    opacity: 0;
+  }
+
+  .tv-tile-wrap:hover .tv-tile-star,
+  .tv-tile.hl + .tv-tile-star,
+  .tv-tile-star:focus-visible {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pov-swipe {
+    animation: none;
+  }
+}

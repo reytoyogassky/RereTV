@@ -28,7 +28,11 @@ interface PanelLayout {
   bottom: number;
   right: number;
   maxHeight: number;
+  /** HP / layar pendek: tampil sebagai bottom sheet selebar layar. */
+  sheet: boolean;
 }
+
+const SHEET_QUERY = "(max-width: 640px), (max-height: 520px)";
 
 /**
  * Tombol + panel pilihan kualitas, audio, dan subtitle.
@@ -64,6 +68,7 @@ export default function PlayerTrackMenu({
       bottom: window.innerHeight - rect.top + 8,
       right: Math.max(12, window.innerWidth - rect.right),
       maxHeight: Math.max(180, rect.top - 16),
+      sheet: window.matchMedia(SHEET_QUERY).matches,
     });
   }, []);
 
@@ -86,21 +91,26 @@ export default function PlayerTrackMenu({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setOpen(false);
     };
+    const openedWidth = window.innerWidth;
     const dismiss = (event?: Event) => {
       const target = event?.target;
       if (target instanceof Node && panelRef.current?.contains(target)) return;
       setOpen(false);
     };
+    // Bar alamat HP yang naik/turun hanya mengubah tinggi: jangan tutup menu.
+    const onResize = () => {
+      if (window.innerWidth !== openedWidth) setOpen(false);
+    };
 
     window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", dismiss);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", dismiss, true);
 
     return () => {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", dismiss);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", dismiss, true);
     };
   }, [open, place]);
@@ -137,11 +147,17 @@ export default function PlayerTrackMenu({
         layout &&
         host &&
         createPortal(
+          <>
+            {layout.sheet && <div className="track-backdrop" aria-hidden="true" />}
           <div
             ref={panelRef}
             id={panelId}
-            className="track-panel"
-            style={{ bottom: layout.bottom, right: layout.right, maxHeight: layout.maxHeight }}
+            className={`track-panel ${layout.sheet ? "is-sheet" : ""}`}
+            style={
+              layout.sheet
+                ? undefined
+                : { bottom: layout.bottom, right: layout.right, maxHeight: layout.maxHeight }
+            }
             role="menu"
             aria-label="Kualitas, audio, dan subtitle"
             onClick={(event) => event.stopPropagation()}
@@ -186,7 +202,8 @@ export default function PlayerTrackMenu({
                 </div>
               </div>
             ))}
-          </div>,
+          </div>
+          </>,
           host,
         )}
     </div>

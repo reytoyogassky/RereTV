@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { matchesQuery, pad } from "@/lib/tv";
+import { useSwipe } from "@/lib/useSwipe";
 import ChannelLogo from "./ChannelLogo";
 import ChannelTabs from "./ChannelTabs";
 import { IconDrm, IconList, IconSearch, IconStar } from "./Icons";
@@ -37,6 +38,17 @@ export default function GuideOverlay({
     [channels, query],
   );
   const playingChannel = channels.find((channel) => channel.id === activeId);
+
+  const swipe = useSwipe({
+    ignoreSelector: ".tv-tabs, input",
+    onLeft: () => stepTab(1),
+    onRight: () => stepTab(-1),
+  });
+  function stepTab(delta: number) {
+    const at = tabs.findIndex((tab) => tab.id === tabId);
+    const next = tabs[at + delta];
+    if (next) onTab(next.id);
+  }
 
   useEffect(() => {
     const at = visible.findIndex((channel) => channel.id === activeId);
@@ -147,7 +159,13 @@ export default function GuideOverlay({
   }, [onTab, onTune, onToggleFavorite]);
 
   return (
-    <section className="tv-guide" role="dialog" aria-modal="true" aria-label="Panduan channel">
+    <section
+      {...swipe}
+      className="tv-guide"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Panduan channel"
+    >
       <header className="tv-guide-head">
         <div className="tv-guide-title">
           <p className="tv-kicker">RereTv</p>
@@ -201,7 +219,7 @@ export default function GuideOverlay({
         {visible.length === 0 ? (
           <p className="tv-empty">
             {tabId === "fav" && !query
-              ? "Belum ada favorit. Tekan V pada channel untuk menandai."
+              ? "Belum ada favorit. Ketuk bintang pada channel untuk menandai."
               : "Tidak ada channel yang cocok."}
           </p>
         ) : (
@@ -209,30 +227,46 @@ export default function GuideOverlay({
             {visible.map((channel, index) => {
               const playing = channel.id === activeId;
               const hasDrm = channel.sources.some((source) => source.drm);
+              const favorite = favoriteSet.has(channel.id);
               return (
-                <button
-                  key={channel.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === highlight}
-                  data-i={index}
-                  className={`tv-tile ${index === highlight ? "hl" : ""} ${playing ? "playing" : ""}`}
-                  onClick={() => onTune(channel)}
-                  onMouseMove={() => index !== highlight && setHighlight(index)}
-                >
-                  <span className="tv-tile-top">
-                    <span className="tv-tile-num">{pad(numberOf(channel.id))}</span>
-                    {hasDrm && <IconDrm className="tv-tile-drm" />}
-                    {favoriteSet.has(channel.id) && <IconStar filled className="tv-tile-fav" />}
-                  </span>
-                  <span className="tv-tile-logo">
-                    <ChannelLogo channel={channel} />
-                  </span>
-                  <span className="tv-tile-name" title={channel.name}>
-                    {channel.name}
-                  </span>
-                  <span className="tv-tile-group">{playing ? "● Sedang diputar" : channel.group}</span>
-                </button>
+                <div key={channel.id} className="tv-tile-wrap">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={index === highlight}
+                    data-i={index}
+                    className={`tv-tile ${index === highlight ? "hl" : ""} ${playing ? "playing" : ""}`}
+                    onClick={() => onTune(channel)}
+                    onMouseMove={() => index !== highlight && setHighlight(index)}
+                  >
+                    <span className="tv-tile-top">
+                      <span className="tv-tile-num">{pad(numberOf(channel.id))}</span>
+                      {hasDrm && <IconDrm className="tv-tile-drm" />}
+                    </span>
+                    <span className="tv-tile-logo">
+                      <ChannelLogo channel={channel} />
+                    </span>
+                    <span className="tv-tile-name" title={channel.name}>
+                      {channel.name}
+                    </span>
+                    <span className="tv-tile-group">
+                      {playing ? "● Sedang diputar" : channel.group}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`tv-tile-star ${favorite ? "on" : ""}`}
+                    onClick={() => onToggleFavorite(channel.id)}
+                    aria-pressed={favorite}
+                    aria-label={
+                      favorite
+                        ? `Hapus ${channel.name} dari favorit`
+                        : `Tambahkan ${channel.name} ke favorit`
+                    }
+                  >
+                    <IconStar filled={favorite} />
+                  </button>
+                </div>
               );
             })}
           </div>

@@ -15,9 +15,18 @@ export const metadata: Metadata = {
     "RereTv: nonton 500+ channel TV seperti TV beneran. Ganti channel dengan keyboard, daftar channel dan panduan langsung di layar. Mendukung HLS, DASH, dan DRM.",
   applicationName: "RereTv",
   keywords: ["IPTV", "RereTv", "streaming", "HLS", "DASH", "Next.js"],
+  // Mode "Add to Home Screen": tampil layar penuh seperti aplikasi.
+  appleWebApp: { capable: true, title: "RereTv", statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // Isi sampai ke tepi layar (notch / home indicator); jarak aman diatur lewat CSS.
+  viewportFit: "cover",
+  // Keyboard layar mengecilkan halaman, jadi kolom cari tidak tertutup.
+  interactiveWidget: "resizes-content",
   themeColor: "#050711",
   colorScheme: "dark",
 };

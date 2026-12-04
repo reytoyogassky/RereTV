@@ -22,7 +22,7 @@ interface TvPlayerProps {
   active: boolean;
   onChannelPrev: () => void;
   onChannelNext: () => void;
-  onOpenList: () => void;
+  onOpenList?: () => void;
   onOpenGuide: () => void;
 }
 
